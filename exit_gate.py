@@ -27,8 +27,29 @@ with open(OUT, "w", encoding="utf-8") as f:
 print(f"GATE_SNAPSHOT_OK:{len(snap)}")
 __GATE_SNAP__"""
 
-_CHECK_SNAP = r"""python3 - <<'__GATE_CHECK__'
+#_CHECK_SNAP = r"""python3 - <<'__GATE_CHECK__'
 import base64, csv, json, os, zipfile
 
+cfg = json.loads(base64.b64decode(PAYLOAD_B64).decode("utf-8"))
+ROOT = os.path.realpath(cfg.get("workdir") or "/filesystem")
+SNAP_PATH = "/tmp/.ple_gate_baseline.json"
+SKIP_DIRS = {".git",".__pycache__", ".pytest_cache", ".venv", "node_modules"}
+IGNORE_EXTS = {".pyc", ".log", ".tmp", ".swp", ".bak"}
+SCRIPT_EXTS = {".py", ".sh"}
+OUT_DIR_HINTS = {"output", "outputs", "deliverable", "deliverables", "submission"}
 
-"""
+def norm_path(p):
+    p = p.strip().rstrip(".,;:)'\"`")
+    for alias in ("/workspace", "/filesystem"):
+        if p == alias or p.startswith(alias + "/"):
+            return os.path.realpath(ROOT + p[len(alias):])
+        if not os.path.isabs(p):
+            return os.realpath(os.path.join(ROOT, p))
+        return os.path.realpath(p)
+
+def is_under_output_dir(rel):
+    parts = {seg.lower() for seg in rel.split(os.sep)[:-1]}
+    return bool(parts & OUT_DIR_HINTS)
+
+def validate_file(full_path):
+
