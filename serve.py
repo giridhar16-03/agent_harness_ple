@@ -290,6 +290,13 @@ async def solve(session):
   Returns:
     The final summary message from the model.
   """
+  #-----EXIT GATE: baseline snapshot before turn 1----------
+  gate = ExitGate(instruction=session.instriction, workdir=session.workdir, max_retries=3, min_time_left_sec=WRAP_UP_SEC + 30)
+  try:
+    await gate.take_baseline(session)
+  except:
+    await session.log(f"exit_gate baseline skipped: {exc}")
+  #--------------------------------------------------------
   messages = [
       {"role": "system", "content": SYSTEM.format(workdir=session.workdir)},
       {"role": "user", "content": session.instruction},
@@ -342,6 +349,30 @@ async def solve(session):
     turn = message.model_dump(exclude_none=True)
     if wrap_up or not message.tool_calls:
       if wrap_up or (message.content and not cut) or nudges == MAX_NUDGES:
+        #--------EXITGATE : verify deliverable before exiting --------
+        if not wrap_up:
+          try:
+            gate_result = await gate.check(session.final_message or text,session)
+          except taskbridge.TaskError as exc:
+            await session.log(f"exit_gate check error (allowing exit): {exc}")
+            return session.final_message
+          await session.log(
+            f"exit_gate passed={gate_result.passed} "
+            f"files={len(gate_result.deliverables_found)} "
+            f"errors={len(gate_result.errors)}"
+          )
+          if gate.should_block_exit(gate_result, time_left=session.time_left()):
+            nudges, head = 0, ""
+            if message.content:
+              message.append(turn)
+            message.append({
+              "role": "user",
+              "content" : gate_result.format_feedback(
+                gate.retires_used, gate.max_retries
+              ),
+            })
+            continue
+          #--------------------------------------------------------
         return session.final_message
       nudges, head = nudges + 1, text
       if message.content:  # cut off at the output limit
