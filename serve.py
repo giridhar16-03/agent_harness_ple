@@ -291,7 +291,7 @@ async def solve(session):
     The final summary message from the model.
   """
   #-----EXIT GATE: baseline snapshot before turn 1----------
-  gate = ExitGate(instruction=session.instriction, workdir=session.workdir, max_retries=3, min_time_left_sec=WRAP_UP_SEC + 30)
+  gate = ExitGate(instruction=session.instruction, workdir=session.workdir, max_retries=3, min_time_left_sec=WRAP_UP_SEC + 30)
   try:
     await gate.take_baseline(session)
   except:
