@@ -27,6 +27,8 @@ import re
 import openai
 import taskbridge
 
+from exit_gate import ExitGate
+
 MODEL = os.environ["MODEL_NAME"]
 # The model's highest reasoning level: max for Claude, GLM, GPT-6 and
 # DeepSeek-V4, high for the others (Gemini refuses max). REASONING_EFFORT

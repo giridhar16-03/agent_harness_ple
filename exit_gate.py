@@ -330,7 +330,7 @@ class ExitGate:
     async def take_baseline(self, session: Any) -> None:
         """Call once inside solve(session) before the agent loop starts."""
         cmd = _SNAPSHOT_SCRIPT.replace("WORKDIR_REPR", repr(self.workdir), 1)
-        await session.exec(cmd, timeout_sec = 30)
+        await session.exec(cmd)
     async def check(self, final_message:str, session:Any) -> GateResult:
         """Call when the model returns a reply with no tool calls."""
         payload = {
@@ -342,7 +342,7 @@ class ExitGate:
         }
         b64 = base64.b64encode(json.dump(payload).encode("utf-8")).decode("ascii")
         cmd = _CHECK_SCRIPT.replace("PAYLOAD_B64", repr(b64), 1)
-        res = await session.exec(cmd, timeout_sec = 60)
+        res = await session.exec(cmd)
         return _parse_gate_output(_exec_output(res))
 
     def should_block_exit(self, result : GateResult, time_left: float | None = None) -> bool:
