@@ -242,7 +242,7 @@ _BARE_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _OUT_HINT_RE = re.compile(r"/(output|outputs|deliverable|deliverables|submission)/",re.I)
-_FILE_INTENT_RE = re.complie(
+_FILE_INTENT_RE = re.compile(
     r"/b(output|deliverable|submit|submission|produce|write|generate|save|package|zip|file|report|workbook|spreadsheet|drawing)\b",
     re.IGNORECASE,
 )
