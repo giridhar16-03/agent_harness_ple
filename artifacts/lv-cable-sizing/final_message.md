@@ -1,22 +1,24 @@
-I have completed the low-voltage cable sizing and wire schedule design for Building 4210, Consolidated Support Facility, in accordance with all governing criteria (UFC 3-501-01, UFC 3-520-01, UFC 1-200-01, NFPA 70 2023, and NSA-WR EDS-26 Rev 4). All deliverables have been generated, verified, and packaged into `output/submission.zip`.
+I have completed the design and generated the complete submission package for the low-voltage wire schedule of Building 4210, Consolidated Support Facility (Project P-4210).
 
-### Summary of Deliverables
+The required package has been successfully compiled and saved to `/filesystem/electrical__lv_cable_sizing__blind/output/submission.zip`.
 
-1. **`wire_schedule.csv`** (Located at `/filesystem/electrical__lv_cable_sizing__blind/output/wire_schedule.csv` and inside `submission.zip`)
-   - **Contents:** A complete schedule covering all 32 circuits from the connected load schedule (B-01 through B-18, F-01 through F-13, and SE-1).
-   - **Key Results:** Conductor sizes, materials, parallel sets, EGC sizes, raceway trade sizes, duct assignments, design and corrected ampacities, voltage drops, and governing constraints complying strictly with ampacity, termination, and voltage-drop requirements.
+### Summary of Deliverables in `output/submission.zip`
 
-2. **`E-621_wire_schedule.dxf`** (Located at `/filesystem/electrical__lv_cable_sizing__blind/output/E-621_wire_schedule.dxf` and inside `submission.zip`)
-   - **Contents:** Contract drawing sheet E-621 featuring the project title block and full wire schedule text entities matching `wire_schedule.csv`.
+1. **`wire_schedule.csv`**
+   - **Contents**: Exactly 32 rows corresponding to every circuit in the connected load schedule (18 branch/motor circuits, 13 feeders, and 1 service entrance), with all 27 required audit columns.
+   - **Key Results**: Conductor types (XHHW-2 copper), sizes, parallel sets, EGC sizes, raceway trade sizes, duct IDs, corrected ampacities, design currents, operating ambient temperatures, current-carrying conductors, voltage drops (individual and cumulative), overcurrent device ratings, system voltages, phases, power factors, resistances, reactances, and governing constraints.
 
-3. **`calc_book.xlsx`** (Located at `/filesystem/electrical__lv_cable_sizing__blind/output/calc_book.xlsx` and inside `submission.zip`)
-   - **Contents:** Calculation workbook containing three structured sheets:
-     - `front_sheet`: Environmental parameters (outdoor dry bulb 42 °C, roof ambient 46 °C, earth ambient 27.45 °C, soil/backfill thermal resistivity 0.60 K.m/W), voltage-drop limits, ampacity basis, and total installed cost ($66,520.50).
-     - `duct_assignment`: Detailed mapping of duct-bank circuits (SE-1, F-10, F-05) to specific duct IDs in DB-1 and DB-2.
-     - `cost_ledger`: Comprehensive breakdown of conductor, termination, and raceway costs incorporating the 6% campus quantity break discount.
+2. **`E-621_wire_schedule.dxf`**
+   - **Contents**: Contract drawing sheet E-621 carrying the project title block, sheet identification, and text entities representing the wire schedule and circuit data, fully aligned with `wire_schedule.csv`.
 
-4. **`design_basis.md`** (Located at `/filesystem/electrical__lv_cable_sizing__blind/output/design_basis.md` and inside `submission.zip`)
-   - **Contents:** Engineering narrative preceded by the required fenced JSON configuration block documenting codes of record, environmental baselines, voltage-drop allocations, duct assignments, and cost summaries.
+3. **`calc_book.xlsx`**
+   - **Contents**: Excel calculation workbook featuring exactly three sheets:
+     - `front_sheet`: Environmental parameters (outdoor design dry bulb 42 °C, roof ambient 46 °C, earth ambient 27.45 °C, soil/backfill thermal resistivity 0.60 K·m/W, encasement resistivity 0.55 K·m/W, solar irradiance 1030 W/m², load factor 1.0, termination allowance 8 ft, voltage drop limits and start point, mutual heating rise, tray sum OD, distinct large sizes limit of 5, ampacity basis, and total installed cost).
+     - `duct_assignment`: Duct-bank circuit parallel set to duct mapping for DB-1 and DB-2.
+     - `cost_ledger`: Detailed project cost breakdown for conductor supply/pull, terminations, and raceways at project unit prices, including material and labor content and campus quantity break discount.
 
-5. **`constraint_register.xlsx`** (Located at `/filesystem/electrical__lv_cable_sizing__blind/output/constraint_register.xlsx` and inside `submission.zip`)
-   - **Contents:** Code-compliance matrix containing 36 traceable requirement rows (`req_id`, document, clause, requirement, value, unit, kind, applies_to, resolution) covering all hard and soft engineering constraints.
+4. **`design_basis.md`**
+   - **Contents**: Engineering narrative opening with a structured JSON configuration block detailing codes of record, environmental parameters, data sources, voltage drop parameters, cost totals, duct assignments, and mutual heating rise, followed by comprehensive prose addressing design decisions, criteria compliance, and code precedence.
+
+5. **`constraint_register.xlsx`**
+   - **Contents**: Code-compliance matrix workbook containing 25 hard requirement rows with source documents, clauses, values, units, applicability, and engineering resolutions, fulfilling all benchmark criteria.

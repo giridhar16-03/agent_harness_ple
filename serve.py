@@ -42,7 +42,7 @@ WRAP_UP = {
     "role": "user",
     "content": "Time is almost up. Stop and reply with your summary.",
 }
-RESULT_CHARS = 20_000  # a longer tool result loses its middle
+RESULT_CHARS = 10_000  # a longer tool result loses its middle
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
 # How endpoints word a 400 saying the conversation no longer fits the context
@@ -52,9 +52,13 @@ CONTEXT_FULL = re.compile(
     r"|exceed[^.]{0,40}(token|context)",
     re.I,
 )
-CUT_KEEP = 1000  # characters a tool result keeps once the context is full
+CUT_KEEP = 600  # characters a tool result keeps once the context is full
 # times in a row an empty or cut-off reply gets a "continue" before the run
 # stops
+KEEP_RECENT_TOOLS = 4
+COMPACT_TRIGGER = 45_000
+CHARS_PER_TOKEN = 3.5
+TOOL_SCHEMA_TOKENS = 400
 MAX_NUDGES = 3
 # lower it for a small context window
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
@@ -130,10 +134,14 @@ def clip(text):
   """
   if len(text) <= RESULT_CHARS:
     return text
-  half = RESULT_CHARS // 2
+  head = int(RESULT_CHARS * 0.3)
+  tail =  RESULT_CHARS - head
+  omitted = len(text) - RESULT_CHARS
   return (
-      f"{text[:half]}\n[... {len(text) - RESULT_CHARS} characters cut"
-      f" ...]\n{text[-half:]}"
+      f"{text[:head]}\n"
+      f"[... {omitted} chars omitted; use Python/head/tail to read a specific"
+      f" slice if needed ...]\n"
+      f" {text[-tail:]}"
   )
 
 
@@ -234,7 +242,7 @@ async def recover(session, messages, exc, waits, until):
   """
   status = getattr(exc, "status_code", None)  # None: no HTTP answer
   if status == 400 and CONTEXT_FULL.search(str(exc)):
-    return await shorten(session, messages)
+    return await compact(session, messages, force=True)
   wait = next(waits, None)
   if wait is None or not (
       status is None or status in (408, 409, 429) or status >= 500
@@ -250,34 +258,53 @@ async def recover(session, messages, exc, waits, until):
   return True
 
 
-async def shorten(session, messages):
-  """Truncates the older half of long tool results to `CUT_KEEP` characters.
+def estimate_context_tokens(messages):
+  """Estimates prompt tokens locally without an extra API call."""
+  chars = 0
+  for m in messages:
+    content = m.get("content") or ""
+    if isinstance(content, str):
+      chars += len(content)
+    elif isinstance(content, list):
+      for block in content:
+        if isinstance(block, dict):
+          chars += len(block.get("text") or "")
+    for tc in m.get("tool_calls") or []:
+      fn = tc.get("function") or {}
+      chars += len(fn.get("name") or "") + len(fn.get("arguments") or "")
+  return TOOL_SCHEMA_TOKENS + int(chars / CHARS_PER_TOKEN)
 
-  Repeated calls truncate progressively newer results. Claude's thinking blocks
-  are kept intact because each block's signature is self-contained and Claude
-  rejects tool loops if the latest assistant turn loses its thinking block.
 
-  Args:
-    session: Active `taskbridge.Session` for the task.
-    messages: The conversation, modified in place.
-
-  Returns:
-    Whether any tool result was truncated.
-  """
-  long = [
-      n
-      for n, m in enumerate(messages)
-      if m["role"] == "tool" and len(m["content"]) > 2 * CUT_KEEP
-  ]
-  if not long:
+async def compact(session, messages, force=False):
+  """Batch-masks old tool outputs; preserves system prompt and assistant turns."""
+  est = estimate_context_tokens(messages)
+  if not force and est < COMPACT_TRIGGER:
     return False
-  cut = long[: max(1, len(long) // 2)]
-  for n in cut:
+  tool_idxs = [n for n, m in enumerate(messages) if m["role"] == "tool"]
+  eligible = (
+      tool_idxs
+      if force or KEEP_RECENT_TOOLS <= 0
+      else tool_idxs[:-KEEP_RECENT_TOOLS]
+  )
+  targets = [
+      n
+      for n in eligible
+      if isinstance(messages[n].get("content"), str)
+      and len(messages[n]["content"]) > CUT_KEEP + 120
+  ]
+  if not targets:
+    return False
+  for n in targets:
+    text = messages[n]["content"]
+    masked = len(text) - CUT_KEEP
     messages[n]["content"] = (
-        messages[n]["content"][:CUT_KEEP]
-        + "\n[... cut to save context; run the tool again if needed]"
+        f"{text[:CUT_KEEP]}\n"
+        f"[... {masked} chars masked from older turn; re-run command if needed ...]"
     )
-  await session.log(f"context full: cut {len(cut)} old tool results")
+  after = estimate_context_tokens(messages)
+  await session.log(
+      f"compact force={force} masked={len(targets)} est_tokens={est}->{after}"
+  )
   return True
 
 
@@ -400,6 +427,7 @@ async def solve(session):
       messages[-1][
           "content"
       ] += f"\n[{int(session.time_left() // 60)} minutes left]"
+    await compact(session, messages, force=False)
 
 
 if __name__ == "__main__":
