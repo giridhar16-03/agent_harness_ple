@@ -12,7 +12,7 @@ OUT = "/tmp/.ple_gate_baseline.json"
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
 
 snap = {}
-for dirpath, dirnames, filename in os.walk(ROOT):
+for dirpath, dirnames, filenames in os.walk(ROOT):
     dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
     for fn in filenames:
         full = os.path.join(dirpath, fn)
@@ -23,7 +23,7 @@ for dirpath, dirnames, filename in os.walk(ROOT):
         rel = os.path.relpath(full, ROOT)
         snap[rel] = [st.st_size, st.st_mtime_ns]
 with open(OUT, "w", encoding="utf-8") as f:
-    json.dumps(snap, f)
+    json.dump(snap, f)
 print(f"GATE_SNAPSHOT_OK:{len(snap)}")
 __GATE_SNAP__"""
 
@@ -142,7 +142,7 @@ def validate_file(full_path):
             if not text:
                 errors.append("text/markdown file contains only whitespace")
             elif len(text) < 50:
-                warnings.append(f"shprt text file ({len(text)} chars)")
+                warnings.append(f"short text file ({len(text)} chars)")
         except Exception as exc:
             errors.append(f"failed to read text file: {exc}")
     return errors, warnings, zip_members
@@ -177,6 +177,8 @@ else:
 
 deliverables = []
 for rel in sorted(changed):
+    if os.path.basename(rel).startswith("."):
+        continue
     ext = os.path.splitext(rel)[1].lower()
     if ext in IGNORE_EXTS:
         continue
@@ -287,7 +289,7 @@ def _extract_expected(instruction: str) -> tuple[list[str], list[str], bool]:
     for line in (instruction or "").splitlines():
         if _FILE_INTENT_RE.search(line):
             for fn in _BARE_NAME_RE.findall(line):
-                if fn.lower() != "instruction.md" and fn not in seen:
+                if fn.lower() not in ("instruction.md", "task.md", "readme.md") and fn not in seen:
                     seen.add(fn)
                     names.append(fn)
     expects_files = bool(explicit_outputs or names or _FILE_INTENT_RE.search(instruction or ""))

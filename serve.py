@@ -58,7 +58,7 @@ CUT_KEEP = 1_500  # characters a tool result keeps once the context is full
 KEEP_RECENT_TOOLS = 8
 COMPACT_TRIGGER = 100_000
 CHARS_PER_TOKEN = 3.5
-TOOL_SCHEMA_TOKENS = 400
+TOOL_SCHEMA_TOKENS = 500
 MAX_NUDGES = 3
 # lower it for a small context window
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
@@ -95,20 +95,29 @@ Follow this 5-phase workflow while keeping bash stdout compact (filter/aggregate
    - For .xlsx files, ensure zero formula errors (#REF!, #DIV/0!, #VALUE!, #NAME?, #N/A) and verify concrete cached values with openpyxl(..., data_only=True) (recalculate via LibreOffice if available or write evaluated values).
 
 4. RIGOROUS TECHNICAL PROVENANCE IN NARRATIVES:
-   - In any design basis, report, or memo deliverable, explicitly document: exact governing code editions and adoption/precedence hierarchy, every override/addendum applied with source filename and clause, derivation of environmental/boundary inputs, calculation methodology, and quantitative justification of design trade-offs.
+  - In any design basis, report, or memo deliverable, include a dedicated 'Key Engineering Decisions & Override Resolutions' section covering every non-standard, overridden, or coupled rule from /tmp/work/constraints.json.
+  - For EACH decision explicitly state: (a) governing rule and source file/clause, (b) what textbook/naive default was rejected and why, (c) how coupled physical effects were modeled, and (d) the exact final numeric value matching your tables/workbooks verbatim.
 
 5. INDEPENDENT PROGRAMMATIC AUDIT (/tmp/work/audit.py):
    - Re-open every final deliverable from disk (and unzip any archive) and programmatically ASSERT every hard constraint in /tmp/work/constraints.json—both per-item AND package-wide—plus 100% cross-file consistency and zero null/NaN/error cells.
    - If ANY assertion fails, fix solve.py/build.py and re-run audit.py until zero failures remain.
 
-Put all scratch scripts in /tmp/work/ (never in output folders). Use edit_file for small code fixes instead of rewriting full scripts. Only reply without calling a tool after audit.py passes with zero errors."""
+6. OVERRIDE & CHAIN INTEGRITY:
+   - Never hardcode a base-standard default (soil/ambient/factor/limit) if an addendum, RFI, geotech report, or local amendment overrides it; tag every overridden parameter in /tmp/work/constraints.json with "overrides": "<base_value>" and assert in audit.py that solution.json uses the override everywhere it applies.
+   - For coupled/chained calculations (cumulative drops, series paths, multi-stage loads), compute the full upstream-to-downstream chain programmatically from the topology graph and assert chain conservation in audit.py.
+
+7. TURN & TOKEN EFFICIENCY (Target <= 25 turns):
+   - Batch related file reads into ONE Python discovery script instead of opening files one by one.
+   - When multiple independent inspections or edits are needed, emit parallel tool calls in a single turn.
+   - Never print raw files or long tables to stdout (cap script prints to <= 60 lines); save full data to /tmp/work/ files.
+Put all scratch scripts in /tmp/work/ (never in output folders). Keep build scripts data-driven from /tmp/work/solution.json; NEVER rewrite a script over 120 lines from scratch with write_file—always patch it with edit_file. Only reply without calling a tool after audit.py passes with zero errors."""
 
 AUDIT_PROMPT = """[MANDATORY PRE-SUBMISSION ENGINEERING AUDIT]
 Your files exist on disk, but before finalizing you must run /tmp/work/audit.py to catch silent engineering failures:
 1. FILE COVERAGE: Compare all files in the workspace against the ones you actually parsed. If ANY addendum, RFI, email, drawing note, or amendment was skipped, parse it now and update your design and constraint register.
 2. HARD CONSTRAINT ASSERTIONS: Re-open every final deliverable from disk (unzipping any archive) and programmatically assert EVERY item-level AND package-level hard constraint (global caps, distinct-item count limits, cumulative bounds, fill/capacity limits, minimum ratings, precedence overrides). Print PASS/FAIL for each constraint.
 3. CROSS-FILE & SPREADSHEET INTEGRITY: Verify 100% agreement across all tables, drawings, workbooks, and narrative JSON/prose; open every .xlsx with data_only=True and confirm zero None/NaN/#REF!/#VALUE!/#DIV/0! cells.
-4. NARRATIVE PROVENANCE: Verify any report/design-basis document explicitly cites source filenames, code editions/clauses, override resolutions, environmental derivations, and quantitative trade-offs.
+4. NARRATIVE PROVENANCE & OVERRIDE BINDING: For every overridden or coupled rule in /tmp/work/constraints.json, assert that (a) your solver/tables actually applied the override (not the textbook default) AND (b) your narrative report explicitly states the rule, the rejected default, and the exact derived numeric value matching your tables/workbooks.
 
 If even ONE check fails, fix the root cause in your scripts, regenerate the deliverables, and re-run audit.py until every check prints PASS. Only then write your final summary."""
 
@@ -250,8 +259,8 @@ async def run_tool(session, fn):
           f" bytes to {args['path']}"
       )
     if name == "edit_file":
-      raw = (await session.read_file(args["paths"])).decode("utf-8", "replace")
-      if args["old_text"] not in raw:
+      raw = (await session.read_file(args["path"])).decode("utf-8", "replace")
+      if not args["old_text"] or args["old_text"] not in raw:
         return f"error: old_text not found in {args['path']}"
       updated = raw.replace(args["old_text"], args["new_text"], 1)
       nbytes = await session.write_file(args["path"], updated)
@@ -261,14 +270,18 @@ async def run_tool(session, fn):
   except (taskbridge.TaskError, KeyError, ValueError) as exc:
     return f"error: {type(exc).__name__}: {exc}"
 
+RETRY_AFTER_RE = re.compile(
+    r"(?:retry in|retryDelay['\"]?\s*[:=]\s*['\"]?)\s*([0-9]+(?:\.[0-9]+)?)\s*s",
+    re.I,
+)
 
 async def recover(session, messages, exc, waits, until):
   """Handles a failed model call and returns whether to retry.
 
   On a 400 context-overflow error, shortens the oldest tool results. On a rate
   limit, server error, or connection drop, sleeps for the next interval in
-  `RETRY_WAITS` (capped at the wrap-up deadline). Errors are logged rather than
-  added to the conversation.
+  `RETRY_WAITS` (or the server's retry-after hint on 429, capped at the wrap-up
+  deadline). Errors are logged rather than added to the conversation.
 
   Args:
     session: Active `taskbridge.Session` for the task.
@@ -288,11 +301,23 @@ async def recover(session, messages, exc, waits, until):
       status is None or status in (408, 409, 429) or status >= 500
   ):
     return False
+  if status == 429:
+    raw = str(exc)
+    match = RETRY_AFTER_RE.search(raw)
+    if match:
+      wait = min(65.0, float(match.group(1)) + 1.0)
+    else:
+      resp = getattr(exc, "response", None)
+      hdr = resp.headers.get("retry-after") if resp is not None else None
+      try:
+        wait = min(65.0, float(hdr) + 1.0) if hdr else max(wait, 15.0)
+      except ValueError:
+        wait = max(wait, 15.0)
   left = session.time_left()
   if left is not None and left > until:
     wait = min(wait, left - until)
   await session.log(
-      f"model call failed ({str(exc)[:600]}); again in {wait:.0f} s"
+      f"model call failed ({str(exc)[:700]}); again in {wait:.0f} s"
   )
   await asyncio.sleep(wait)
   return True
@@ -362,7 +387,7 @@ async def solve(session):
   audit_done = False
   try:
     await gate.take_baseline(session)
-  except:
+  except Exception as exc:
     await session.log(f"exit_gate baseline skipped: {exc}")
   #--------------------------------------------------------
   messages = [
@@ -427,20 +452,21 @@ async def solve(session):
           await session.log(
             f"exit_gate passed={gate_result.passed} "
             f"files={len(gate_result.deliverables_found)} "
-            f"errors={len(gate_result.errors)}"
+            f"errors={gate_result.errors}"
           )
           if gate.should_block_exit(gate_result, time_left=session.time_left()):
             nudges, head = 0, ""
             if message.content:
-              message.append(turn)
-            message.append({
+              messages.append(turn)
+            messages.append({
               "role": "user",
               "content" : gate_result.format_feedback(
-                gate.retires_used, gate.max_retries
+                gate.retries_used, gate.max_retries
               ),
             })
             continue
-          if not audit_done and (left is None or left > WRAP_UP_SEC + 240):
+          rem = session.time_left()
+          if not audit_done and (rem is None or rem > WRAP_UP_SEC + 240):
             audit_done = True
             await session.log("audit_gate: forcing 1-turn engineering self-audit")
             nudges, head = 0, ""
