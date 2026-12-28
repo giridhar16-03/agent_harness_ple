@@ -234,7 +234,7 @@ async def run_critic(
                         {"role": "user", "content": user_msg},
                     ],
                     reasoning_effort=effort,
-                    max_completion_tokens=4000,
+                    max_completion_tokens=12000,
                 ),
                 timeout=120,
             )
