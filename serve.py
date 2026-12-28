@@ -75,12 +75,42 @@ CACHE_MARK = "claude" in MODEL.lower()
 # idle limit.
 client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
 
-SYSTEM = """You are an expert engineer working on a task in a Linux container with no internet access. Your tools \
-act inside it, and bash starts in {workdir}. Read the task and the files it points to before you start. Compute with \
-code, not by hand. Write each deliverable exactly where and in the format the task asks, then open it again to check \
-it. When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
-results."""
+SYSTEM = """You are a principal engineering specialist in an isolated Linux container (no internet). Bash starts in {workdir}.
 
+Follow this 5-phase workflow while keeping bash stdout compact (filter/aggregate in Python; never dump raw files):
+
+1. EXHAUSTIVE DISCOVERY & CONSTRAINT REGISTER:
+   - Recursively list EVERY file in {workdir}. Write a Python script in /tmp/work/discover.py to inspect EVERY document (PDFs, spreadsheets, CAD/DXF, drawings, text, addenda, RFIs, emails, errata, local amendments)—never stop at files explicitly named in the prompt.
+   - Identify document precedence: later addenda, RFIs, errata, and local/client amendments supersede base codes.
+   - Extract EVERY hard and soft requirement (limits, environmental/boundary values, formulas, caps, exclusions, unit prices, formatting rules) into /tmp/work/constraints.json with exact source_file, clause/section, value, and hard/soft flag.
+
+2. CONSTRAINT-FIRST SOLVER (/tmp/work/solve.py):
+   - Load all inputs and limits from source files and /tmp/work/constraints.json—never rely on memory across turns.
+   - Enforce 100% of item-level AND package-level hard constraints (global caps, distinct-item limits, cumulative bounds, minimum ratings, mutual/coupled effects) in Python before optimizing cost/objective.
+   - Save the verified engineering solution to /tmp/work/solution.json as the single source of truth.
+
+3. EXACT DELIVERABLE BUILD (/tmp/work/build.py):
+   - Generate all deliverables from /tmp/work/solution.json so every table, drawing, workbook, and narrative agrees 100%.
+   - Match every required path, archive layout, sheet name, CSV header, JSON schema, and unit verbatim.
+   - For .xlsx files, ensure zero formula errors (#REF!, #DIV/0!, #VALUE!, #NAME?, #N/A) and verify concrete cached values with openpyxl(..., data_only=True) (recalculate via LibreOffice if available or write evaluated values).
+
+4. RIGOROUS TECHNICAL PROVENANCE IN NARRATIVES:
+   - In any design basis, report, or memo deliverable, explicitly document: exact governing code editions and adoption/precedence hierarchy, every override/addendum applied with source filename and clause, derivation of environmental/boundary inputs, calculation methodology, and quantitative justification of design trade-offs.
+
+5. INDEPENDENT PROGRAMMATIC AUDIT (/tmp/work/audit.py):
+   - Re-open every final deliverable from disk (and unzip any archive) and programmatically ASSERT every hard constraint in /tmp/work/constraints.json—both per-item AND package-wide—plus 100% cross-file consistency and zero null/NaN/error cells.
+   - If ANY assertion fails, fix solve.py/build.py and re-run audit.py until zero failures remain.
+
+Put all scratch scripts in /tmp/work/ (never in output folders). Use edit_file for small code fixes instead of rewriting full scripts. Only reply without calling a tool after audit.py passes with zero errors."""
+
+AUDIT_PROMPT = """[MANDATORY PRE-SUBMISSION ENGINEERING AUDIT]
+Your files exist on disk, but before finalizing you must run /tmp/work/audit.py to catch silent engineering failures:
+1. FILE COVERAGE: Compare all files in the workspace against the ones you actually parsed. If ANY addendum, RFI, email, drawing note, or amendment was skipped, parse it now and update your design and constraint register.
+2. HARD CONSTRAINT ASSERTIONS: Re-open every final deliverable from disk (unzipping any archive) and programmatically assert EVERY item-level AND package-level hard constraint (global caps, distinct-item count limits, cumulative bounds, fill/capacity limits, minimum ratings, precedence overrides). Print PASS/FAIL for each constraint.
+3. CROSS-FILE & SPREADSHEET INTEGRITY: Verify 100% agreement across all tables, drawings, workbooks, and narrative JSON/prose; open every .xlsx with data_only=True and confirm zero None/NaN/#REF!/#VALUE!/#DIV/0! cells.
+4. NARRATIVE PROVENANCE: Verify any report/design-basis document explicitly cites source filenames, code editions/clauses, override resolutions, environmental derivations, and quantitative trade-offs.
+
+If even ONE check fails, fix the root cause in your scripts, regenerate the deliverables, and re-run audit.py until every check prints PASS. Only then write your final summary."""
 
 def tool(name, description, **params):
   """Builds an OpenAI function-tool definition dictionary.
@@ -120,28 +150,27 @@ TOOLS = [
         path="string",
         content="string",
     ),
+    tool(
+        "edit_file",
+        "Replace the first exact occurrence of old_text with new_text in a file.",
+        path="string",
+        old_text="string",
+        new_text="string",
+    ),
 ]
 
 
-def clip(text):
-  """Truncates `text` in the middle if it exceeds `RESULT_CHARS` characters.
-
-  Args:
-    text: Tool output string to clip.
-
-  Returns:
-    The original string if within `RESULT_CHARS`, or a middle-truncated string.
-  """
+def clip(text, tail_heavy=False):
+  """Clips text over RESULT_CHARS; keeps more tail only on errors."""
   if len(text) <= RESULT_CHARS:
     return text
-  head = int(RESULT_CHARS * 0.3)
-  tail =  RESULT_CHARS - head
+  head = int(RESULT_CHARS * (0.3 if tail_heavy else 0.5))
+  tail = RESULT_CHARS - head
   omitted = len(text) - RESULT_CHARS
   return (
       f"{text[:head]}\n"
-      f"[... {omitted} chars omitted; use Python/head/tail to read a specific"
-      f" slice if needed ...]\n"
-      f" {text[-tail:]}"
+      f"[... {omitted} chars omitted; filter/slice in Python if needed ...]\n"
+      f"{text[-tail:]}"
   )
 
 
@@ -206,7 +235,11 @@ async def run_tool(session, fn):
   try:
     if name == "bash":
       result = await session.exec(args["command"])
-      return clip(f"exit code {result['exit_code']}\n{result['output']}")
+      is_err = result["exit_code"] != 0 or "Traceback" in result["output"]
+      return clip(
+        f"exit code {result['exit_code']}\n{result['output']}",
+        tail_heavy=is_err,
+    )
     if name == "read_file":
       return clip(
           (await session.read_file(args["path"])).decode("utf-8", "replace")
@@ -216,6 +249,13 @@ async def run_tool(session, fn):
           f"wrote {await session.write_file(args['path'], args['content'])}"
           f" bytes to {args['path']}"
       )
+    if name == "edit_file":
+      raw = (await session.read_file(args["paths"])).decode("utf-8", "replace")
+      if args["old_text"] not in raw:
+        return f"error: old_text not found in {args['path']}"
+      updated = raw.replace(args["old_text"], args["new_text"], 1)
+      nbytes = await session.write_file(args["path"], updated)
+      return f"edited {args['path']} ({nbytes} bytes)"
     return f"error: there is no tool named {name}"
   # ValueError: content with an unpaired surrogate
   except (taskbridge.TaskError, KeyError, ValueError) as exc:
@@ -319,6 +359,7 @@ async def solve(session):
   """
   #-----EXIT GATE: baseline snapshot before turn 1----------
   gate = ExitGate(instruction=session.instruction, workdir=session.workdir, max_retries=3, min_time_left_sec=WRAP_UP_SEC + 30)
+  audit_done = False
   try:
     await gate.take_baseline(session)
   except:
@@ -398,6 +439,14 @@ async def solve(session):
                 gate.retires_used, gate.max_retries
               ),
             })
+            continue
+          if not audit_done and (left is None or left > WRAP_UP_SEC + 240):
+            audit_done = True
+            await session.log("audit_gate: forcing 1-turn engineering self-audit")
+            nudges, head = 0, ""
+            if message.content:
+              messages.append(turn)
+            messages.append({"role": "user", "content": AUDIT_PROMPT})
             continue
           #--------------------------------------------------------
         return session.final_message
