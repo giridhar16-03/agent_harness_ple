@@ -42,7 +42,7 @@ WRAP_UP = {
     "role": "user",
     "content": "Time is almost up. Stop and reply with your summary.",
 }
-RESULT_CHARS = 10_000  # a longer tool result loses its middle
+RESULT_CHARS = 20_000  # a longer tool result loses its middle
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
 # How endpoints word a 400 saying the conversation no longer fits the context
@@ -52,11 +52,11 @@ CONTEXT_FULL = re.compile(
     r"|exceed[^.]{0,40}(token|context)",
     re.I,
 )
-CUT_KEEP = 600  # characters a tool result keeps once the context is full
+CUT_KEEP = 1_500  # characters a tool result keeps once the context is full
 # times in a row an empty or cut-off reply gets a "continue" before the run
 # stops
-KEEP_RECENT_TOOLS = 4
-COMPACT_TRIGGER = 45_000
+KEEP_RECENT_TOOLS = 8
+COMPACT_TRIGGER = 100_000
 CHARS_PER_TOKEN = 3.5
 TOOL_SCHEMA_TOKENS = 400
 MAX_NUDGES = 3
@@ -252,7 +252,7 @@ async def recover(session, messages, exc, waits, until):
   if left is not None and left > until:
     wait = min(wait, left - until)
   await session.log(
-      f"model call failed ({str(exc)[:200]}); again in {wait:.0f} s"
+      f"model call failed ({str(exc)[:600]}); again in {wait:.0f} s"
   )
   await asyncio.sleep(wait)
   return True
