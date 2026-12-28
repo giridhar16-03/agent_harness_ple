@@ -62,7 +62,7 @@ def validate_file(full_path):
         return ["file is 0 bytes (empty)"], [], []
     if ext == ".zip":
         if not zipfile.is_zipfile(full_path):
-            errors.append("corrupt ot invalid .zip archive")
+            errors.append("corrupt or invalid .zip archive")
         else:
             with zipfile.ZipFile(full_path, "r") as zf:
                 bad = zf.testzip()
@@ -98,13 +98,13 @@ def validate_file(full_path):
             if len(rows) == 0:
                 errors.append(".csv has no non-empty rows")
             elif len(rows) == 1:
-                warnings.append(".csv has only i rpw (header only)")
+                warnings.append(".csv has only 1 row (header only)")
         except Exception as exc:
             errors.append(f"failed to parse .csv: {exc}")
     elif ext == ".json":
         try:
             with open(full_path, "r" , encoding="utf-8") as f:
-                json.loaf(f)
+                json.load(f)
         except Exception as exc:
             errors.append(f"invalid JSON: {exc}")
     elif ext == ".dxf":
@@ -202,7 +202,7 @@ for rel in deliverables:
 for raw_p in cfg.get("claimed_paths", []):
     np = norm_path(raw_p)
     if not os.path.isfile(np):
-        errors.append(f"Claimed deliverable does not exist on dist:{raw_p}")
+        errors.append(f"Claimed deliverable does not exist on disk: {raw_p}")
     elif np not in checked_paths:
         f_errs, f_warns, z_members = validate_file(np)
         zip_member_names.update(z_members)
@@ -217,7 +217,7 @@ for raw_p in cfg.get("expected_output_paths", []):
 known_names = all_basenames |  zip_member_names
 for name in cfg.get("expected_names", []):
     if name not in known_names:
-        warnings.append(f"Filename mentioned in instrunction not found on disk or in zip: {name}")
+        warnings.append(f"Filename mentioned in instruction not found on disk or in zip: {name}")
 
 result = {
     "passed" : len(errors) == 0,
@@ -243,7 +243,7 @@ _BARE_NAME_RE = re.compile(
 )
 _OUT_HINT_RE = re.compile(r"/(output|outputs|deliverable|deliverables|submission)/",re.I)
 _FILE_INTENT_RE = re.compile(
-    r"/b(output|deliverable|submit|submission|produce|write|generate|save|package|zip|file|report|workbook|spreadsheet|drawing)\b",
+    r"\b(output|deliverable|submit|submission|produce|write|generate|save|package|zip|file|report|workbook|spreadsheet|drawing)\b",
     re.IGNORECASE,
 )
 
@@ -268,7 +268,7 @@ class GateResult:
             lines.append(f"Detected new/ modified files: {','.join(self.deliverables_found[:15])}")
         lines.append(
             "Fix every ERROR above, verify the exact files exist on disk with `ls -la`, "
-            "and only then write yout final summary."
+            "and only then write your final summary."
         )
         return "\n".join(lines)
 
@@ -287,7 +287,7 @@ def _extract_expected(instruction: str) -> tuple[list[str], list[str], bool]:
     for line in (instruction or "").splitlines():
         if _FILE_INTENT_RE.search(line):
             for fn in _BARE_NAME_RE.findall(line):
-                if fn.lower() != "instriction/md" and fn not in seen:
+                if fn.lower() != "instruction.md" and fn not in seen:
                     seen.add(fn)
                     names.append(fn)
     expects_files = bool(explicit_outputs or names or _FILE_INTENT_RE.search(instruction or ""))
@@ -305,9 +305,9 @@ def _parse_gate_output(stdout: str) -> GateResult:
             return GateResult(
                 passed = bool(data.get("passed")),
                 deliverables_found = data.get("deliverables_found", []),
-                zip_members = data.get("errors", []),
+                zip_members = data.get("zip_members", []),
                 errors = data.get("errors", []),
-                warinings = data.get("warnings", []),
+                warnings = data.get("warnings", []),
             )
     return GateResult(
         passed = False,
@@ -325,7 +325,7 @@ class ExitGate:
         self.expected_output_paths, self.expected_names, self.expects_files = _extract_expected(instruction)
         self.max_retries = max_retries
         self.min_time_left_sec = min_time_left_sec
-        self.retires_used = 0
+        self.retries_used = 0
 
     async def take_baseline(self, session: Any) -> None:
         """Call once inside solve(session) before the agent loop starts."""
@@ -352,6 +352,6 @@ class ExitGate:
             return False
         if time_left is not None and time_left < self.min_time_left_sec:
             return False
-        self.retires_used += 1
+        self.retries_used += 1
         return True
 #EOF
