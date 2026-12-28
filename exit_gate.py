@@ -23,7 +23,7 @@ for dirpath, dirnames, filename in os.walk(ROOT):
         rel = os.path.relpath(full, ROOT)
         snap[rel] = [st.st_size, st.st_mtime_ns]
 with open(OUT, "w", encoding="utf-8") as f:
-    json.dump(snap, f)
+    json.dumps(snap, f)
 print(f"GATE_SNAPSHOT_OK:{len(snap)}")
 __GATE_SNAP__"""
 
@@ -340,7 +340,7 @@ class ExitGate:
             "expected_output_paths" : self.expected_output_paths,
             "expected_names" : self.expected_names,
         }
-        b64 = base64.b64encode(json.dump(payload).encode("utf-8")).decode("ascii")
+        b64 = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
         cmd = _CHECK_SCRIPT.replace("PAYLOAD_B64", repr(b64), 1)
         res = await session.exec(cmd)
         return _parse_gate_output(_exec_output(res))
