@@ -13,7 +13,7 @@
 # limitations under the License.
 
 name: minimal
-model_api: gemini/gemini-3.1-flash-lite
+model_api: google-cloud/gemini-3.1-pro-preview
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
