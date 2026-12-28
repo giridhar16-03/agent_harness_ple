@@ -28,6 +28,7 @@ import openai
 import taskbridge
 
 from exit_gate import ExitGate
+from indexer import build_workspace_index
 
 MODEL = os.environ["MODEL_NAME"]
 # The model's highest reasoning level: max for Claude, GLM, GPT-6 and
@@ -383,16 +384,34 @@ async def solve(session):
     The final summary message from the model.
   """
   #-----EXIT GATE: baseline snapshot before turn 1----------
-  gate = ExitGate(instruction=session.instruction, workdir=session.workdir, max_retries=3, min_time_left_sec=WRAP_UP_SEC + 30)
+  #-----EXIT GATE: baseline snapshot before turn 1----------
+  gate = ExitGate(
+      instruction=session.instruction,
+      workdir=session.workdir,
+      max_retries=3,
+      min_time_left_sec=WRAP_UP_SEC + 30,
+  )
   audit_done = False
   try:
     await gate.take_baseline(session)
   except Exception as exc:
     await session.log(f"exit_gate baseline skipped: {exc}")
   #--------------------------------------------------------
+  #-----WORKSPACE INDEX: deterministic discovery before turn 1-----
+  manifest = ""
+  try:
+    manifest = await build_workspace_index(session, session.workdir)
+    if manifest:
+      await session.log(f"workspace_index ready ({len(manifest)} chars)")
+  except Exception as exc:
+    await session.log(f"workspace_index skipped: {exc}")
+  #----------------------------------------------------------------
+  user_prompt = (
+      f"{session.instruction}\n\n{manifest}" if manifest else session.instruction
+  )
   messages = [
       {"role": "system", "content": SYSTEM.format(workdir=session.workdir)},
-      {"role": "user", "content": session.instruction},
+      {"role": "user", "content": user_prompt},
   ]
   # head: the start of an answer cut off at the output limit
   nudges, head, waits = 0, "", iter(RETRY_WAITS)
