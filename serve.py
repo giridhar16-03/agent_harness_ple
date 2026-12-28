@@ -29,6 +29,7 @@ import taskbridge
 
 from exit_gate import ExitGate
 from indexer import build_workspace_index
+from critic import format_critic_feedback, run_critic
 
 MODEL = os.environ["MODEL_NAME"]
 # The model's highest reasoning level: max for Claude, GLM, GPT-6 and
@@ -392,6 +393,8 @@ async def solve(session):
       min_time_left_sec=WRAP_UP_SEC + 30,
   )
   audit_done = False
+  critic_rounds = 0
+  MAX_CRITIC_ROUNDS = 2
   try:
     await gate.take_baseline(session)
   except Exception as exc:
@@ -478,21 +481,49 @@ async def solve(session):
             if message.content:
               messages.append(turn)
             messages.append({
-              "role": "user",
-              "content" : gate_result.format_feedback(
-                gate.retries_used, gate.max_retries
-              ),
+                "role": "user",
+                "content": gate_result.format_feedback(
+                    gate.retries_used, gate.max_retries
+                ),
             })
             continue
           rem = session.time_left()
-          if not audit_done and (rem is None or rem > WRAP_UP_SEC + 240):
-            audit_done = True
-            await session.log("audit_gate: forcing 1-turn engineering self-audit")
-            nudges, head = 0, ""
-            if message.content:
-              messages.append(turn)
-            messages.append({"role": "user", "content": AUDIT_PROMPT})
-            continue
+          if critic_rounds < MAX_CRITIC_ROUNDS and (rem is None or rem > WRAP_UP_SEC + 240):
+            critic_rounds += 1
+            verdict = await run_critic(
+                client,
+                MODEL,
+                EFFORT,
+                session,
+                session.instruction,
+                gate_result.deliverables_found,
+                retry_after_re=RETRY_AFTER_RE,
+            )
+            if verdict is not None:
+              defects = verdict.get("defects") or []
+              await session.log(
+                  f"critic_gate round={critic_rounds} pass={verdict['pass']} defects={len(defects)}"
+              )
+              if defects:
+                nudges, head = 0, ""
+                if message.content:
+                  messages.append(turn)
+                messages.append({
+                    "role": "user",
+                    "content": format_critic_feedback(
+                        defects, critic_rounds, MAX_CRITIC_ROUNDS
+                    ),
+                })
+                continue
+              audit_done = True
+            elif not audit_done:
+              audit_done = True
+              await session.log("audit_gate: critic unavailable, forcing 1-turn self-audit")
+              nudges, head = 0, ""
+              if message.content:
+                messages.append(turn)
+              messages.append({"role": "user", "content": AUDIT_PROMPT})
+              continue
           #--------------------------------------------------------
         return session.final_message
       nudges, head = nudges + 1, text

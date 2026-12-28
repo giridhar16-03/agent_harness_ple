@@ -91,7 +91,10 @@ for dirpath, dirnames, filenames in os.walk(ROOT):
             try:
                 pages_text = []
                 try:
-                    import fitz
+                    try:
+                        import pymupdf as fitz
+                    except ImportError:
+                        import fitz
                     doc = fitz.open(full)
                     for idx, page in enumerate(doc):
                         pages_text.append((idx + 1, page.get_text("text") or ""))
@@ -178,11 +181,28 @@ for e in files[:55]:
 if len(files) > 55:
     lines.append(f"  ... (+{len(files) - 55} more in /tmp/work/workspace_index.json)")
 
-lines.append("TOP OVERRIDE / CONSTRAINT HITS (read full list in /tmp/work/override_hits.txt):")
-for h in deduped_hits[:18]:
-    lines.append(f"  * [{h['file']} | {h['loc']}] {h['text'][:160]}")
+# Prioritize override-bearing filenames and sample round-robin across ALL files
+PRIO_RE = re.compile(r"(addend|rfi|errat|amend|supersed|memo|email|geotech|soil|site|local|eds|basis|rev\d|override|note|bulletin|clarif|corresp)", re.I)
+by_file = {}
+for h in deduped_hits:
+    by_file.setdefault(h["file"], []).append(h)
 
-summary = "\n".join(lines)[:3800]
+ordered_files = sorted(by_file.keys(), key=lambda fn: (0 if PRIO_RE.search(fn) else 1, fn))
+picked = []
+for round_idx in range(4):
+    for fn in ordered_files:
+        if round_idx < len(by_file[fn]):
+            picked.append(by_file[fn][round_idx])
+        if len(picked) >= 34:
+            break
+    if len(picked) >= 34:
+        break
+
+lines.append("PRIORITY OVERRIDE / CONSTRAINT HITS (round-robin across files; FULL list MUST be read from /tmp/work/override_hits.txt):")
+for h in picked:
+    lines.append(f"  * [{h['file']} | {h['loc']}] {h['text'][:170]}")
+
+summary = "\n".join(lines)[:6500]
 print("WORKSPACE_INDEX_START")
 print(summary)
 print("WORKSPACE_INDEX_END")
